@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team workload planner</title>
+<meta name="claude:search" content="Card-based workload view for an operations team of one supervisor, two team leaders and five riders coordinators. Each person has a card listing their daily tasks with hours, total logged hours against the shift, and lost time. Includes a team comparison and an editor for tasks shared by several people.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one slim summary line, then a grid of person cards (tasks as a list, progress bar for the shift), then team table; editing happens in a modal. */
+:root{
+  --bg:#f2f3f5; --surface:#ffffff; --ink:#16202b; --muted:#66707c; --line:#e3e6ea; --accent:#e8590c; --accent-ink:#ffffff;
+  --c-live:#0f8a94; --c-analysis:#5b54e6; --c-cases:#c8553d; --c-coord:#c28a14; --c-meet:#7b8794; --c-idle:#aab2bc;
+  --warn:#b45309; --crit:#b91c1c; --good:#15803d;
+  --font:'IBM Plex Sans','Segoe UI',Tahoma,sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#14171b; --surface:#1d2126; --ink:#eceef1; --muted:#98a2ae; --line:#2f353c; --accent:#fb923c; --accent-ink:#1a1209;
+    --c-live:#2bb1bc; --c-analysis:#837df0; --c-cases:#e0735a; --c-coord:#dba530; --c-meet:#8f9cab; --c-idle:#5a636d; --warn:#f0a050; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#14171b; --surface:#1d2126; --ink:#eceef1; --muted:#98a2ae; --line:#2f353c; --accent:#fb923c; --accent-ink:#1a1209;
+  --c-live:#2bb1bc; --c-analysis:#837df0; --c-cases:#e0735a; --c-coord:#dba530; --c-meet:#8f9cab; --c-idle:#5a636d; --warn:#f0a050; color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.5}
+.wrap{max-width:1100px;margin:0 auto;padding:28px 16px 56px;display:flex;flex-direction:column;gap:20px}
+h1{font-size:26px;line-height:1.2;margin:0;font-weight:600;text-wrap:balance}
+h2{font-size:16px;margin:0;font-weight:600}
+h3{font-size:16px;margin:0;font-weight:600}
+p{margin:0}
+.muted{color:var(--muted)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 14px;font-weight:500}
+.btn:hover{border-color:var(--muted)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.btn.dng{color:var(--crit)}
+.head{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between}
+.head .tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.shift{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--muted)}
+.shift input{width:72px}
+input,select{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 10px;min-width:0;width:100%}
+.summary{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 20px;display:flex;flex-wrap:wrap;gap:10px 40px;align-items:baseline}
+.summary div{display:flex;gap:8px;align-items:baseline}
+.summary b{font-size:22px;font-variant-numeric:tabular-nums;font-weight:600}
+.summary span{color:var(--muted);font-size:14px}
+.summary .lost b{color:var(--warn)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--muted)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--k,var(--c-idle));margin-inline-end:6px}
+[data-c=live]{--k:var(--c-live)} [data-c=analysis]{--k:var(--c-analysis)} [data-c=cases]{--k:var(--c-cases)}
+[data-c=coord]{--k:var(--c-coord)} [data-c=meet]{--k:var(--c-meet)} [data-c=idle]{--k:var(--c-idle)}
+.note{font-size:14px;color:var(--muted)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.card header{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.card header p{font-size:13px;color:var(--muted)}
+.hrs{text-align:end;white-space:nowrap}
+.hrs b{font-size:24px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums}
+.hrs span{display:block;font-size:12px;color:var(--muted)}
+.bar{display:flex;height:8px;background:var(--line);border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--k)}
+.bar i + i{margin-inline-start:2px}
+.tasks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.tasks li{border-top:1px solid var(--line)}
+.tasks li:first-child{border-top:0}
+.task{width:100%;background:none;border:0;padding:8px 2px;display:flex;gap:10px;align-items:center;text-align:start;border-radius:6px}
+.task:hover{background:var(--bg)}
+.task .t{flex:1;min-width:0;font-size:14px}
+.task .d{font-variant-numeric:tabular-nums;font-weight:500;font-size:14px;white-space:nowrap}
+.task .dot{margin:0;flex:none}
+.tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:0 6px;margin-inline-start:6px;white-space:nowrap}
+.card footer{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto;padding-top:4px}
+.lost{font-size:13px;color:var(--muted)}
+.lost b{color:var(--warn);font-weight:600}
+.add{background:none;border:0;color:var(--accent);font-weight:500;padding:4px 2px;font-size:14px}
+.empty{font-size:14px;color:var(--muted);padding:8px 2px}
+.sec{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px}
+table{border-collapse:collapse;width:100%}
+th,td{padding:9px 10px;text-align:start;border-bottom:1px solid var(--line);font-size:14px}
+th{font-weight:500;color:var(--muted);font-size:13px;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+td small{display:block;color:var(--muted);font-size:12px}
+.tbl-wrap{overflow-x:auto}
+details.sec summary{cursor:pointer;font-weight:600;font-size:16px}
+.people{display:grid;gap:8px;margin-top:10px}
+.people .r{display:grid;grid-template-columns:1.2fr 1fr 1fr auto;gap:8px;align-items:center}
+/* modal */
+.modal{position:fixed;inset:0;background:rgba(10,14,20,.5);display:flex;align-items:flex-start;justify-content:center;padding:24px 16px;overflow:auto;z-index:50}
+.modal[hidden]{display:none}
+.panel{background:var(--surface);border-radius:14px;max-width:560px;width:100%;padding:20px;display:flex;flex-direction:column;gap:14px;box-shadow:0 12px 40px rgba(0,0,0,.25)}
+.panel label,.fld{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.apply{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0;display:flex;flex-wrap:wrap;gap:6px 16px}
+.apply legend{font-size:13px;color:var(--muted);padding:0 6px}
+.apply label{flex-direction:row;align-items:center;gap:6px;color:var(--ink);font-size:14px}
+.apply input,.check input{width:auto}
+.check{flex-direction:row !important;align-items:center;gap:8px !important;color:var(--ink) !important;font-size:14px !important}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.msg{color:var(--crit);font-size:13px;min-height:1em}
+.msg.ok{color:var(--good)}
+@media (max-width:560px){h1{font-size:22px} .people .r{grid-template-columns:1fr} .two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="head">
+    <div>
+      <h1>Team workload planner</h1>
+      <p class="muted">Hours per task for each person in one shift.</p>
+    </div>
+    <div class="tools">
+      <label class="shift" for="shiftLen">Shift length (h)<input id="shiftLen" type="number" min="1" max="24" step="0.5"></label>
+      <button class="btn pri" id="btnAddAll" type="button">Add task</button>
+    </div>
+  </header>
+
+  <section class="summary" id="summary" aria-label="Summary"></section>
+  <div class="legend" id="legend"></div>
+  <p class="note" id="pending" hidden></p>
+
+  <section class="cards" id="cards" aria-label="People"></section>
+
+  <section class="sec">
+    <h2>Team comparison</h2>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Team</th><th>People</th><th>Logged</th><th>Lost</th><th>Avg logged per person</th></tr></thead>
+      <tbody id="teams"></tbody>
+    </table></div>
+  </section>
+
+  <section class="sec">
+    <div><h2>Weekly meetings</h2><p class="muted">Hours per week. Not counted in the daily shift.</p></div>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Person</th><th>Meeting</th><th>Hours per week</th><th></th></tr></thead>
+      <tbody id="weekly"></tbody>
+    </table></div>
+    <div class="acts">
+      <select id="wPerson" aria-label="Person for the new weekly meeting" style="width:auto"></select>
+      <button class="btn" id="wAdd" type="button">Add weekly meeting</button>
+    </div>
+  </section>
+
+  <details class="sec">
+    <summary>People and teams</summary>
+    <div class="people" id="people"></div>
+  </details>
+
+  <div class="acts">
+    <button class="btn" id="btnCopy" type="button">Copy summary as text</button>
+    <span class="msg ok" id="copyMsg" role="status"></span>
+  </div>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <form class="panel" id="form" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="formTitle">
+    <h2 id="formTitle">Add task</h2>
+    <fieldset class="apply" id="applyBox"><legend>Applies to</legend><div id="applyList" style="display:contents"></div></fieldset>
+    <label for="fTitle">Task<input id="fTitle" type="text" placeholder="e.g. Monitor connected riders"></label>
+    <div class="two">
+      <label for="fCat">Type<select id="fCat"></select></label>
+      <label for="fDur">Hours (0.5, 1, 3...)<input id="fDur" type="number" min="0.25" step="0.25" value="1"></label>
+    </div>
+    <label for="fNote">Details (optional)<input id="fNote" type="text"></label>
+    <label class="check" id="applyAllWrap" hidden><input id="applyAll" type="checkbox" checked><span id="applyAllTxt"></span></label>
+    <p class="msg" id="fMsg" role="status"></p>
+    <div class="acts">
+      <button class="btn pri" id="fSave" type="submit">Add task</button>
+      <button class="btn" id="fCancel" type="button">Cancel</button>
+      <button class="btn dng" id="fDel" type="button" hidden>Delete</button>
+    </div>
+  </form>
+</div>
+
+<script>
+const CATS={live:'Live Ops',analysis:'Analysis & Reporting',cases:'Cases & Investigations',coord:'Coordination & Follow-up',meet:'Meetings & Handover',idle:'Idle / Waiting'};
+const LS='team-workload-v21';
+let uidn=0; const uid=()=>'t'+Date.now().toString(36)+(uidn++);
+
+function seed(){
+  const people=[
+    {id:'p1',name:'Mohamed Alaa',role:'Team Leader',team:'p1'},
+    {id:'p2',name:'Eslam Mohamed',role:'Team Leader',team:'p2'}];
+  ['Ahmed Shawky','Esraa Mohamed','Hisham Mamdouh','Haytham Ahmed']
+    .forEach((n,i)=>people.push({id:'c'+(i+1),name:n,role:'Riders Coordinator',team:'p1',leave:i===0}));
+  const E=(t,c,d,note)=>({id:uid(),p:'p2',t,c,d:d*60,note});
+  const tasks=[
+    E("Yesterday's Performance & KPI Review",'analysis',1,"Review yesterday's performance and the KPIs, and analyze the numbers."),
+    E('Captain Riders Attendance & Check-out','coord',1,'Follow the attendance and check-out of the captain riders.'),
+    E('Critical Cases, Investigations & Accident Emails','cases',1,'Critical cases and their investigations, plus accident emails.'),
+    E('Money Collection & Emails','coord',0.5,'Reply to Cash Refunds emails and Consumer Protection cases. Close any daily financial pending items.'),
+    E('Mart & Hybrid Fleet Performance Review','live',1,'Review the numbers of Mart orders and the Hybrid Fleet performance.'),
+    E('Hybrid Fleet & UTR Follow-up','live',0.5,'Follow up Hybrid Fleet performance and UTR after the review with Mohamed Alaa.'),
+    E("Review Captains' Orders & Violations",'cases',1,'Review the orders and violations the captain riders raised yesterday, and take action on them.'),
+    E('Compliance Team Emails','cases',1,'Emails from the Compliance team: Face ID, Cash Order Block, RCR and Wrong Way. Each comes once a week, and each lists riders who need coaching, a warning or suspension according to its own criteria.')
+  ];
+  tasks.filter(t=>t.t.startsWith('Yesterday')||t.t.startsWith('Mart & Hybrid')).forEach(t=>{t.g=uid();tasks.push({...t,id:uid(),p:'p1'})});
+  const C=(t,c,m,note,own)=>{const g=uid();(own?['p1','c2','c3','c4']:['c2','c3','c4']).forEach(p=>tasks.push({id:uid(),p,g,t,c,d:m,note}))};
+  C('WhatsApp Groups & Bot Monitoring','live',90,'Respond on the WhatsApp groups and run the bot. Bot issues arrive on WhatsApp, so both happen in the same time, spread across the day.');
+  C('Resolve Riders Issues from Walk-in Support','live',30,'Resolve riders issues coming from walk-in support, including complaints about their own 3PLs.',true);
+  C('3PL KPI Follow-up','analysis',120,'By 3PL at city level: lost hours (late logins, breaks, no-shows), compliance %, hires vs plan, active riders as % of headcount and avg WHs per rider, working-hours classification and target achievement.',true);
+  C('Assigned Push & Riders Bookings Follow-up','coord',80,'20 minutes after every 2 hours (4 times in an 8 h shift): push 3PLs on Assigned, follow up riders bookings with the offices for today and tomorrow, and follow up riders who did not come online in the last 3 days.',true);
+  C('Update Master Sheet & Riders Performance Sheet','analysis',30,'Update the shared tracking sheets (Master Sheet and Riders Performance Sheet) every morning.');
+  tasks.push({id:uid(),p:'p1',t:"Review Each Coordinator's Offices Performance",c:'analysis',d:90,note:"Review the performance of the offices owned by each coordinator."});
+  const weekly=[
+    {id:uid(),p:'p1',t:'Weekly meeting with offices',h:2},
+    {id:uid(),p:'p1',t:'Weekly meeting with coordinators (review and compare KPIs)',h:2},
+    ...['c2','c3','c4'].map(p=>({id:uid(),p,t:'Weekly 3PL meeting (supervisor attends)',h:2}))
+  ];
+  return {shift:8,people,tasks,weekly};
+}
+function load(){try{const j=JSON.parse(localStorage.getItem(LS));if(j&&Array.isArray(j.people)&&Array.isArray(j.tasks)){j.weekly=j.weekly||[];return j}}catch(e){}return seed()}
+function save(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}}
+let S=load(), editing=null;
+
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dur=m=>{m=Math.round(m);const h=Math.floor(m/60),r=m%60;return h?(r?h+'h '+r+'m':h+'h'):r+'m'};
+const hrs=m=>(m/60).toFixed(1).replace(/\.0$/,'');
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const tasksOf=id=>S.tasks.filter(t=>t.p===id);
+const logged=id=>sum(tasksOf(id).map(t=>t.d));
+const idleOf=id=>sum(tasksOf(id).filter(t=>t.c==='idle').map(t=>t.d));
+const shiftMin=()=>S.shift*60;
+const lostOf=id=>idleOf(id)+Math.max(0,shiftMin()-logged(id));
+
+function teamLabel(p){
+  if(p.team==='mgmt') return 'Management';
+  const tl=S.people.find(x=>x.id===p.team);
+  return tl?tl.name+"'s team":'Unassigned';
+}
+
+function renderSummary(){
+  const A=S.people.filter(p=>!p.leave), n=A.length, capTot=n*shiftMin();
+  const tot=sum(A.map(p=>logged(p.id))), lost=sum(A.map(p=>lostOf(p.id)));
+  $('summary').innerHTML=
+    `<div><b>${n}</b><span>people${S.people.length-n?' ('+(S.people.length-n)+' on leave)':''}</span></div>`+
+    `<div><b>${hrs(tot)} h</b><span>logged of ${hrs(capTot)} h</span></div>`+
+    `<div class="lost"><b>${hrs(lost)} h</b><span>lost (${capTot?Math.round(lost/capTot*100):0}%)</span></div>`;
+  const none=A.filter(p=>!tasksOf(p.id).length).map(p=>p.name);
+  const el=$('pending');el.hidden=!none.length;
+  el.textContent=none.length?'No tasks yet for '+none.join(', ')+'. Until added, their whole shift counts as lost.':'';
+}
+function renderLegend(){
+  $('legend').innerHTML=Object.entries(CATS).map(([k,v])=>`<span data-c="${k}"><i class="dot"></i>${v}</span>`).join('');
+}
+
+function renderCards(){
+  $('cards').innerHTML=S.people.map(p=>{
+    if(p.leave) return `<article class="card"><header><div><h3>${esc(p.name)}</h3><p>${esc(p.role)} · ${esc(teamLabel(p))}</p></div><div class="hrs"><b>Leave</b><span>this period</span></div></header><p class="empty">On leave. Not counted in totals.</p></article>`;
+    const ts=tasksOf(p.id), tot=logged(p.id), lost=lostOf(p.id);
+    const span=Math.max(shiftMin(),tot);
+    const by={};ts.forEach(t=>by[t.c]=(by[t.c]||0)+t.d);
+    const segs=Object.keys(CATS).filter(c=>by[c]).map(c=>`<i data-c="${c}" style="width:${by[c]/span*100}%" title="${CATS[c]}: ${dur(by[c])}"></i>`).join('');
+    const gc={};S.tasks.forEach(t=>{if(t.g)gc[t.g]=(gc[t.g]||0)+1});
+    const list=ts.length?`<ul class="tasks">${ts.map(t=>`<li><button type="button" class="task" data-id="${t.id}" data-c="${t.c}" title="${esc(CATS[t.c])}${t.note?': '+esc(t.note):''}">
+      <i class="dot"></i><span class="t">${esc(t.t)}${t.g&&gc[t.g]>1?`<span class="tag">Shared ×${gc[t.g]}</span>`:''}</span><span class="d">${dur(t.d)}</span></button></li>`).join('')}</ul>`
+      :'<p class="empty">No tasks yet.</p>';
+    return `<article class="card"><header><div><h3>${esc(p.name)}</h3><p>${esc(p.role)} · ${esc(teamLabel(p))}</p></div>
+      <div class="hrs"><b>${hrs(tot)}</b><span>of ${S.shift} h</span></div></header>
+      <div class="bar">${segs}</div>${list}
+      <footer><span class="lost">${tot>shiftMin()?`Over shift by <b>${hrs(tot-shiftMin())} h</b>`:lost>0?`Lost <b>${hrs(lost)} h</b>`:'No lost time'}</span><button type="button" class="add" data-add="${p.id}">+ Add task</button></footer></article>`;
+  }).join('');
+}
+
+function renderTeams(){
+  const g={};
+  S.people.filter(p=>!p.leave).forEach(p=>{const k=teamLabel(p);(g[k]=g[k]||[]).push(p)});
+  $('teams').innerHTML=Object.entries(g).map(([k,ps])=>{
+    const lg=sum(ps.map(p=>logged(p.id))), ls=sum(ps.map(p=>lostOf(p.id)));
+    return `<tr><td>${esc(k)}<small>${ps.map(p=>esc(p.name)).join(', ')}</small></td><td class="num">${ps.length}</td>
+      <td class="num">${hrs(lg)} h</td><td class="num">${hrs(ls)} h (${Math.round(ls/(ps.length*shiftMin())*100)}%)</td><td class="num">${hrs(lg/ps.length)} h</td></tr>`;
+  }).join('');
+}
+
+function teamOptions(sel){
+  const tls=S.people.filter(p=>/team leader/i.test(p.role));
+  return `<option value="">Unassigned</option><option value="mgmt"${sel==='mgmt'?' selected':''}>Management</option>`+
+    tls.map(t=>`<option value="${t.id}"${sel===t.id?' selected':''}>${esc(t.name)}'s team</option>`).join('');
+}
+function renderPeople(){
+  $('people').innerHTML=S.people.map((p,i)=>`<div class="r">
+    <input aria-label="Name of person ${i+1}" data-pi="${i}" data-k="name" value="${esc(p.name)}">
+    <input aria-label="Role of person ${i+1}" data-pi="${i}" data-k="role" value="${esc(p.role)}">
+    <select aria-label="Team of person ${i+1}" data-pi="${i}" data-k="team">${teamOptions(p.team)}</select>
+    <label class="check"><input type="checkbox" data-pi="${i}" data-k="leave"${p.leave?' checked':''}> On leave</label></div>`).join('');
+}
+
+function renderWeekly(){
+  const order=S.people.map(p=>p.id), nm=id=>(S.people.find(p=>p.id===id)||{name:'?'}).name;
+  const rows=[...S.weekly].sort((a,b)=>order.indexOf(a.p)-order.indexOf(b.p));
+  $('weekly').innerHTML=rows.length?rows.map(w=>`<tr><td>${esc(nm(w.p))}</td>
+    <td><input data-wid="${w.id}" data-k="t" value="${esc(w.t)}" aria-label="Meeting name"></td>
+    <td><input data-wid="${w.id}" data-k="h" type="number" min="0.25" step="0.25" value="${w.h==null?'':w.h}" placeholder="hours" aria-label="Hours per week" style="width:110px"></td>
+    <td><button type="button" class="btn dng" data-wdel="${w.id}">Delete</button></td></tr>`).join('')+
+    `<tr><td colspan="2"><b>Total</b></td><td class="num" id="wTotal"></td><td></td></tr>`
+    :'<tr><td colspan="4" class="muted">No weekly meetings yet.</td></tr>';
+  updateWeeklyTotal();
+  const cur=$('wPerson').value;
+  $('wPerson').innerHTML=S.people.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if(cur) $('wPerson').value=cur;
+}
+function updateWeeklyTotal(){const el=$('wTotal');if(el)el.textContent=hrs(sum(S.weekly.map(w=>w.h||0))*60)+' h'}
+
+function renderAll(skipPeople){
+  $('shiftLen').value=S.shift;
+  renderSummary();renderCards();renderTeams();renderWeekly();
+  if(!skipPeople) renderPeople();
+}
+
+/* modal form */
+const boxes=()=>[...document.querySelectorAll('#applyList input[data-pid]')];
+function msg(t,ok){const m=$('fMsg');m.textContent=t;m.className='msg'+(ok?' ok':'')}
+function openForm({taskId,person}){
+  editing=taskId||null;const t=S.tasks.find(x=>x.id===editing);
+  $('applyList').innerHTML=`<label><input type="checkbox" id="applyEveryone"><b>Everyone</b></label>`+
+    S.people.map(p=>`<label><input type="checkbox" data-pid="${p.id}">${esc(p.name)}</label>`).join('');
+  $('applyList').onchange=e=>{if(e.target.id==='applyEveryone')boxes().forEach(b=>b.checked=e.target.checked)};
+  $('fCat').innerHTML=Object.entries(CATS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
+  $('formTitle').textContent=t?'Edit task':'Add task';
+  $('fSave').textContent=t?'Save changes':'Add task';
+  $('fDel').hidden=!t;
+  const copies=t&&t.g?S.tasks.filter(x=>x.g===t.g).length:0;
+  $('applyAllWrap').hidden=!(copies>1);
+  if(copies>1){$('applyAll').checked=true;$('applyAllTxt').textContent=`Apply to all ${copies} shared copies (also for delete)`}
+  boxes().forEach(b=>{b.checked=t?b.dataset.pid===t.p:b.dataset.pid===person;b.disabled=!!t});
+  $('applyEveryone').disabled=!!t;
+  $('fTitle').value=t?t.t:'';$('fCat').value=t?t.c:'live';$('fDur').value=t?t.d/60:1;$('fNote').value=t&&t.note?t.note:'';
+  msg('');$('modal').hidden=false;$('fTitle').focus();
+}
+function closeForm(){$('modal').hidden=true;editing=null}
+
+$('form').addEventListener('submit',e=>{
+  e.preventDefault();
+  const title=$('fTitle').value.trim(), d=Math.round(parseFloat($('fDur').value)*60), note=$('fNote').value.trim();
+  if(!title) return msg('Enter the task name.');
+  if(!(d>=15)) return msg('Hours must be at least 0.25.');
+  const rec={t:title,c:$('fCat').value,d,note};
+  if(editing){
+    const t=S.tasks.find(x=>x.id===editing);
+    const targets=(t.g&&!$('applyAllWrap').hidden&&$('applyAll').checked)?S.tasks.filter(x=>x.g===t.g):[t];
+    targets.forEach(x=>Object.assign(x,rec));
+  }else{
+    const who=boxes().filter(b=>b.checked).map(b=>b.dataset.pid);
+    if(!who.length) return msg('Choose at least one person under "Applies to".');
+    const g=who.length>1?uid():undefined;
+    who.forEach(p=>S.tasks.push({id:uid(),p,g,...rec}));
+  }
+  save();closeForm();renderAll(true);
+});
+$('fCancel').onclick=closeForm;
+$('modal').addEventListener('mousedown',e=>{if(e.target===$('modal'))closeForm()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)closeForm()});
+$('fDel').onclick=()=>{
+  const t=S.tasks.find(x=>x.id===editing);if(!t)return;
+  const all=t.g&&!$('applyAllWrap').hidden&&$('applyAll').checked;
+  S.tasks=S.tasks.filter(x=>all?x.g!==t.g:x.id!==t.id);
+  save();closeForm();renderAll(true);
+};
+$('cards').addEventListener('click',e=>{
+  const t=e.target.closest('.task');if(t)return openForm({taskId:t.dataset.id});
+  const a=e.target.closest('[data-add]');if(a)openForm({person:a.dataset.add});
+});
+$('btnAddAll').onclick=()=>openForm({});
+$('weekly').addEventListener('input',e=>{
+  const id=e.target.dataset.wid;if(!id)return;
+  const w=S.weekly.find(x=>x.id===id);if(!w)return;
+  if(e.target.dataset.k==='h'){const v=parseFloat(e.target.value);w.h=v>0?v:null}else w.t=e.target.value;
+  save();updateWeeklyTotal();
+});
+$('weekly').addEventListener('click',e=>{
+  const b=e.target.closest('[data-wdel]');if(!b)return;
+  S.weekly=S.weekly.filter(x=>x.id!==b.dataset.wdel);save();renderWeekly();
+});
+$('wAdd').onclick=()=>{S.weekly.push({id:uid(),p:$('wPerson').value,t:'Weekly meeting',h:null});save();renderWeekly()};
+$('shiftLen').addEventListener('input',e=>{const v=parseFloat(e.target.value);if(v>=1&&v<=24){S.shift=v;save();renderAll(true)}});
+$('people').addEventListener('input',e=>{
+  const i=e.target.dataset.pi;if(i==null)return;
+  S.people[i][e.target.dataset.k]=e.target.type==='checkbox'?e.target.checked:e.target.value;save();renderAll(true);
+  if(e.target.dataset.k!=='team') document.querySelectorAll('#people select').forEach(s=>{s.innerHTML=teamOptions(S.people[s.dataset.pi].team)});
+});
+
+$('btnCopy').onclick=async()=>{
+  const lines=['Team workload summary (shift '+S.shift+' h)',''];
+  S.people.forEach(p=>{
+    lines.push(`${p.name} (${p.role}) - ${hrs(logged(p.id))} h logged, ${hrs(lostOf(p.id))} h lost`);
+    tasksOf(p.id).forEach(t=>lines.push(`  ${t.t} [${CATS[t.c]}] ${dur(t.d)}`));
+    lines.push('');
+  });
+  const m=$('copyMsg');
+  try{await navigator.clipboard.writeText(lines.join('\n'));m.textContent='Copied.'}
+  catch(e){m.textContent='Copy is not available here. Select the text and copy it manually.'}
+  setTimeout(()=>m.textContent='',3500);
+};
+
+renderLegend();renderAll();
+</script>
+</body>
+</html>
